@@ -83,3 +83,40 @@ To connect a Rust client, load the chosen user key with
 channel to create a `plexus::Connection` and spawn its driver, then call
 `connection.stream("studio[tenant=acme].kiln.heat", params)`. The test is a
 complete client for both modes.
+
+## A kiln that checks the user's roles
+
+In `studio-grants` mode Alice and Bob are both members of Acme. The kiln
+declares its roles on the activation.
+
+```rust
+#[plexus::activation(roles(viewer = ["audit"], operator = [viewer, "heat"]))]
+```
+
+The application assigns Alice the operator role and Bob the viewer role
+with `Server::authorize_grants`. The macro supplies the grant and the roles
+that include it. The native server checks the assignment on each method
+opening, before running the method or pulling input.
+
+Using the key files from the example above, start the local version with
+`studio_kiln studio-grants "$keys/studio.key" "$alice_pin" "$bob_pin"`.
+For the remote version, run these commands in separate terminals.
+
+```sh
+studio_kiln kiln-grants "$keys/kiln.key" "$studio_pin" "$alice_pin" "$bob_pin"
+studio_kiln studio-grants "$keys/studio.key" "$alice_pin" "$bob_pin" "$KILN_URL" "$kiln_pin"
+```
+
+Both placements take the same Axon invocation. Use Alice's key to stream
+13 readings, or Bob's to receive `forbidden`. Both keys can call `kiln audit`.
+
+```sh
+axon -j --key-file "$keys/alice.key" --server-key "$studio_pin" "$STUDIO_URL" \
+  'studio[tenant=acme]' kiln heat --cone 6 --hours 1
+```
+
+Studio mounts the kiln with `Remote::wss_for_caller`. The kiln explicitly
+trusts Studio's pinned key to vouch for a caller on `kiln.heat` and
+`kiln.audit`. On a forwarded firing, `caller.principal()` identifies Alice
+and `caller.peer()` identifies Studio. A compromised Studio can assert Alice
+on those trusted methods. The kiln rechecks Alice's local role each time.

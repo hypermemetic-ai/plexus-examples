@@ -71,6 +71,8 @@ async fn exercise(
     audit: &str,
     expected_child_caller: &str,
     kiln_hash: &Value,
+    via: Option<&str>,
+    denial: &str,
 ) -> Vec<Value> {
     assert_eq!(
         read(alice, "studio[tenant=acme].kiln._hash").await,
@@ -91,7 +93,7 @@ async fn exercise(
     let mut denied = bob.stream(HEAT, params()).unwrap();
     assert_eq!(
         denied.next().await.unwrap().unwrap_err().code(),
-        Some("not-a-member")
+        Some(denial)
     );
     assert!(denied.next().await.is_none());
     assert_eq!(read(observer, audit).await, before);
@@ -120,10 +122,11 @@ async fn exercise(
         readings[12],
         json!({"minute": 60, "celsius": 20.0, "phase": "cooling"})
     );
-    assert_eq!(
-        read(observer, audit).await,
-        json!({"caller": expected_child_caller, "started": 1, "readings": 13, "completed": 1, "cancelled": 0})
-    );
+    let mut expected = json!({"caller": expected_child_caller, "started": 1, "readings": 13, "completed": 1, "cancelled": 0});
+    if let Some(peer) = via {
+        expected["via"] = json!(peer);
+    }
+    assert_eq!(read(observer, audit).await, expected);
 
     let mut long = alice
         .stream(HEAT, json!({"cone": 6, "hours": 1000.0}))
@@ -201,6 +204,8 @@ async fn prove() {
         AUDIT,
         alice.principal(),
         &kiln_hash,
+        None,
+        "not-a-member",
     )
     .await;
     local_process.kill().await.unwrap();
@@ -237,7 +242,103 @@ async fn prove() {
         "kiln.audit",
         studio.principal(),
         &kiln_hash,
+        None,
+        "not-a-member",
     )
     .await;
     assert_eq!(remote_readings, local_readings);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_method_grant_follows_the_caller_across_one_trusted_hop() {
+    tokio::time::timeout(Duration::from_secs(20), grant_proof())
+        .await
+        .unwrap();
+}
+
+async fn grant_proof() {
+    let dir = tempfile::tempdir().unwrap();
+    let studio_file = dir.path().join("studio.key");
+    let kiln_file = dir.path().join("kiln.key");
+    let studio = key_file(&studio_file);
+    let kiln = key_file(&kiln_file);
+    let alice = Identity::generate().unwrap();
+    let bob = Identity::generate().unwrap();
+
+    let mut receiver = Command::new(STUDIO_KILN);
+    receiver.arg("kiln-grants").arg(&kiln_file).args([
+        studio.principal(),
+        alice.principal(),
+        bob.principal(),
+    ]);
+    let (_kiln_process, kiln_url) = launch(receiver).await;
+    let viewer = connect(&kiln_url, &bob, &kiln).await;
+    let service = connect(&kiln_url, &studio, &kiln).await;
+    let hash = read(&viewer, "kiln._hash").await;
+
+    let args = json!({"cone": 6, "hours": 1.0});
+    let forwarded =
+        |method: &str, user: &str| json!({"method":method,"principal":user,"params":args});
+    // Admission to the kiln alone permits neither acting as Alice nor firing as Studio.
+    for (conn, path, body) in [
+        (&viewer, "_as", forwarded("kiln.heat", alice.principal())),
+        (&service, "_as", forwarded("_tree", alice.principal())),
+        (&service, "_as", forwarded("kiln.heat", bob.principal())),
+        (&service, "kiln.heat", args.clone()),
+    ] {
+        assert_eq!(
+            conn.call(path, body).await.unwrap_err().code(),
+            Some("forbidden")
+        );
+    }
+
+    for remote in [false, true] {
+        let mut front = Command::new(STUDIO_KILN);
+        front
+            .arg("studio-grants")
+            .arg(&studio_file)
+            .args([alice.principal(), bob.principal()]);
+        if remote {
+            front.args([&kiln_url, kiln.principal()]);
+        }
+        let (_front_process, url) = launch(front).await;
+        let a = connect(&url, &alice, &studio).await;
+        let b = connect(&url, &bob, &studio).await;
+        let (observer, audit) = if remote {
+            (&viewer, "kiln.audit")
+        } else {
+            (&b, AUDIT)
+        };
+        // Axon probes the last address as an activation before interpreting
+        // the last word as a parameterless method.
+        assert_eq!(
+            b.call("studio[tenant=acme].kiln.audit._hash", ())
+                .await
+                .unwrap_err()
+                .code(),
+            Some("not-found")
+        );
+        assert_eq!(read(&b, AUDIT).await["started"], 0);
+        exercise(
+            &a,
+            &b,
+            observer,
+            audit,
+            alice.principal(),
+            &hash,
+            remote.then_some(studio.principal()),
+            "forbidden",
+        )
+        .await;
+
+        // Both user connections multiplex over Studio's single connection to the kiln.
+        let mut running = a.stream(HEAT, json!({"cone": 6, "hours": 1000.0})).unwrap();
+        assert!(running.next().await.unwrap().is_ok());
+        assert_eq!(
+            b.call(HEAT, args.clone()).await.unwrap_err().code(),
+            Some("forbidden")
+        );
+        assert_eq!(read(&b, AUDIT).await["caller"], alice.principal());
+        assert!(running.next().await.unwrap().is_ok());
+    }
 }
