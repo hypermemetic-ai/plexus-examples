@@ -1,3 +1,5 @@
+use kiln::Kiln;
+
 fn main() -> std::io::Result<()> {
-    plexus::main(kiln::kiln::Kiln::default())
+    plexus::main(Kiln::default())
 }

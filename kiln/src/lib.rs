@@ -1,3 +1,5 @@
+pub use kiln::Kiln;
+
 /// A kiln, and the log of what was fired in it.
 #[plexus::activation]
 pub mod kiln {
