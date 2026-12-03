@@ -1,0 +1,8 @@
+{
+  "ir": "plexus/0",
+  "activation": "glazes",
+  "hash": "1612c7d8a505b648",
+  "doc": "The supplier interface used in the four ways to hold a child.",
+  "types": [],
+  "methods": [{"name": "recipes", "params": [], "returns": {"list": "string"}}]
+}

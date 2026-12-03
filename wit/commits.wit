@@ -1,0 +1,10 @@
+package plexus:commits@0.0.1;
+
+/// The unkeyed child of the tickets example.
+interface commits {
+  latest: func() -> string;
+}
+
+world commits-activation {
+  export commits;
+}

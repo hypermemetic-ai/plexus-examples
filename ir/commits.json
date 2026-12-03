@@ -1,0 +1,8 @@
+{
+  "ir": "plexus/0",
+  "activation": "commits",
+  "hash": "dae1e551a99f4b76",
+  "doc": "The unkeyed child of the tickets example.",
+  "types": [],
+  "methods": [{"name": "latest", "params": [], "returns": "string"}]
+}

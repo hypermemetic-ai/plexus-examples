@@ -1,0 +1,8 @@
+{
+  "ir": "plexus/0",
+  "activation": "project",
+  "hash": "af904f6986213e2b",
+  "doc": "A project selected by its owner and name.",
+  "types": [],
+  "methods": [{"name": "read", "params": [], "returns": "string"}]
+}

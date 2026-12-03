@@ -1,0 +1,54 @@
+package plexus:archive@0.0.1;
+
+// In the IR and not in WIT: which methods read the caller; the children.
+/// Published labels, builds, and artifacts addressed by their typed keys.
+interface archive {
+  record label-key {
+    name: string,
+  }
+
+  record build-key {
+    name: string,
+    run: u32,
+    stable: bool,
+  }
+
+  record artifact-key {
+    name: string,
+    run: u32,
+    stable: bool,
+    lane: s16,
+    tag: string,
+  }
+
+  record label-page {
+    items: list<label-key>,
+    next: option<string>,
+  }
+
+  record build-page {
+    items: list<build-key>,
+    next: option<string>,
+  }
+
+  record artifact-page {
+    items: list<artifact-key>,
+    next: option<string>,
+  }
+
+  enum archive-error {
+    unknown-key,
+    invalid-cursor,
+  }
+
+  labels: func(after: option<string>, limit: u32) -> result<label-page, archive-error>;
+  search-labels: func(name: option<string>, after: option<string>, limit: u32) -> result<label-page, archive-error>;
+  builds: func(after: option<string>, limit: u32) -> result<build-page, archive-error>;
+  search-builds: func(name: option<string>, run: option<u32>, stable: option<bool>, after: option<string>, limit: u32) -> result<build-page, archive-error>;
+  artifacts: func(after: option<string>, limit: u32) -> result<artifact-page, archive-error>;
+  search-artifacts: func(name: option<string>, run: option<u32>, stable: option<bool>, lane: option<s16>, tag: option<string>, after: option<string>, limit: u32) -> result<artifact-page, archive-error>;
+}
+
+world archive-activation {
+  export archive;
+}

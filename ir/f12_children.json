@@ -1,26 +1,56 @@
 {
   "ir": "plexus/0",
   "activation": "tickets",
-  "hash": "502d5253ad9b5599",
-  "doc": "Children: activations held under this one. One that is always there, and\none per key, with the method that lists the keys.",
-  "types": [{"name": "not-found", "variant": [{"name": "no-such-project", "type": "string"}]}],
+  "hash": "1dd3085bf769516a",
+  "doc": "A project per (user, name), with paged discovery for its readers.",
+  "types": [
+    {
+      "name": "project-key",
+      "record": [{"name": "user", "type": "string"}, {"name": "name", "type": "string"}]
+    },
+    {
+      "name": "project-page",
+      "record": [
+        {"name": "items", "type": {"list": "project-key"}},
+        {"name": "next", "type": {"option": "string"}}
+      ]
+    },
+    {"name": "not-found", "variant": [{"name": "no-such-project", "type": "string"}]},
+    {"name": "page-error", "enum": [{"name": "invalid-cursor"}]}
+  ],
   "methods": [
     {
       "name": "projects",
-      "doc": "The names `project` answers to.",
-      "params": [],
-      "returns": {"list": "string"}
+      "doc": "Up to 50 visible projects in key order.",
+      "caller": "optional",
+      "params": [{"name": "after", "type": {"option": "string"}}, {"name": "limit", "type": "u32"}],
+      "returns": "project-page",
+      "fails": "page-error"
+    },
+    {
+      "name": "search-projects",
+      "doc": "Apply each supplied key before taking the page.",
+      "caller": "optional",
+      "params": [
+        {"name": "user", "type": {"option": "string"}},
+        {"name": "name", "type": {"option": "string"}},
+        {"name": "after", "type": {"option": "string"}},
+        {"name": "limit", "type": "u32"}
+      ],
+      "returns": "project-page",
+      "fails": "page-error"
     }
   ],
   "children": [
-    {"name": "commits", "activation": "commits", "doc": "Always there: `tickets.commits.*`"},
+    {"name": "commits", "activation": "commits", "doc": "Always there: `tickets.commits.*`."},
     {
       "name": "project",
       "activation": "project",
-      "key": {"name": "name", "type": "string"},
-      "list": "projects",
+      "keys": [{"name": "user", "type": "string"}, {"name": "name", "type": "string"}],
+      "list": {"method": "projects", "page": "project-page"},
+      "search": {"method": "search-projects", "page": "project-page"},
       "fails": "not-found",
-      "doc": "One per name: `tickets.project.<name>.*`"
+      "doc": "The reader's own projects and those under the public owner."
     }
   ]
 }

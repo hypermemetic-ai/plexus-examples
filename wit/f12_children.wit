@@ -1,15 +1,30 @@
 package plexus:tickets@0.0.1;
 
-// In the IR and not in WIT: the children.
-/// Children: activations held under this one. One that is always there, and
-/// one per key, with the method that lists the keys.
+// In the IR and not in WIT: which methods read the caller; the children.
+/// A project per (user, name), with paged discovery for its readers.
 interface tickets {
+  record project-key {
+    user: string,
+    name: string,
+  }
+
+  record project-page {
+    items: list<project-key>,
+    next: option<string>,
+  }
+
   variant not-found {
     no-such-project(string),
   }
 
-  /// The names `project` answers to.
-  projects: func() -> list<string>;
+  enum page-error {
+    invalid-cursor,
+  }
+
+  /// Up to 50 visible projects in key order.
+  projects: func(after: option<string>, limit: u32) -> result<project-page, page-error>;
+  /// Apply each supplied key before taking the page.
+  search-projects: func(user: option<string>, name: option<string>, after: option<string>, limit: u32) -> result<project-page, page-error>;
 }
 
 world tickets-activation {

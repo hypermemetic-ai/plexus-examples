@@ -1,0 +1,10 @@
+package plexus:project@0.0.1;
+
+/// A project selected by its owner and name.
+interface project {
+  read: func() -> string;
+}
+
+world project-activation {
+  export project;
+}

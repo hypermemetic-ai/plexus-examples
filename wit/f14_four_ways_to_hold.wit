@@ -8,9 +8,27 @@ interface studio {
     no-such(string),
   }
 
-  shelves: func() -> list<u32>;
-  suppliers: func() -> list<string>;
-  plugins: func() -> list<string>;
+  record shelf-key {
+    number: u32,
+  }
+
+  record shelf-page {
+    items: list<shelf-key>,
+    next: option<string>,
+  }
+
+  record name-key {
+    name: string,
+  }
+
+  record names-page {
+    items: list<name-key>,
+    next: option<string>,
+  }
+
+  shelves: func(after: option<string>, limit: u32) -> result<shelf-page, not-found>;
+  suppliers: func(after: option<string>, limit: u32) -> names-page;
+  plugins: func(after: option<string>, limit: u32) -> names-page;
 }
 
 world studio-activation {

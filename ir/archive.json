@@ -1,0 +1,147 @@
+{
+  "ir": "plexus/0",
+  "activation": "archive",
+  "hash": "4a17b0625ccd713a",
+  "doc": "Published labels, builds, and artifacts addressed by their typed keys.",
+  "types": [
+    {"name": "label-key", "record": [{"name": "name", "type": "string"}]},
+    {
+      "name": "build-key",
+      "record": [
+        {"name": "name", "type": "string"},
+        {"name": "run", "type": "u32"},
+        {"name": "stable", "type": "bool"}
+      ]
+    },
+    {
+      "name": "artifact-key",
+      "record": [
+        {"name": "name", "type": "string"},
+        {"name": "run", "type": "u32"},
+        {"name": "stable", "type": "bool"},
+        {"name": "lane", "type": "s16"},
+        {"name": "tag", "type": "string"}
+      ]
+    },
+    {
+      "name": "label-page",
+      "record": [
+        {"name": "items", "type": {"list": "label-key"}},
+        {"name": "next", "type": {"option": "string"}}
+      ]
+    },
+    {
+      "name": "build-page",
+      "record": [
+        {"name": "items", "type": {"list": "build-key"}},
+        {"name": "next", "type": {"option": "string"}}
+      ]
+    },
+    {
+      "name": "artifact-page",
+      "record": [
+        {"name": "items", "type": {"list": "artifact-key"}},
+        {"name": "next", "type": {"option": "string"}}
+      ]
+    },
+    {"name": "archive-error", "enum": [{"name": "unknown-key"}, {"name": "invalid-cursor"}]}
+  ],
+  "methods": [
+    {
+      "name": "labels",
+      "caller": "optional",
+      "params": [{"name": "after", "type": {"option": "string"}}, {"name": "limit", "type": "u32"}],
+      "returns": "label-page",
+      "fails": "archive-error"
+    },
+    {
+      "name": "search-labels",
+      "caller": "optional",
+      "params": [
+        {"name": "name", "type": {"option": "string"}},
+        {"name": "after", "type": {"option": "string"}},
+        {"name": "limit", "type": "u32"}
+      ],
+      "returns": "label-page",
+      "fails": "archive-error"
+    },
+    {
+      "name": "builds",
+      "caller": "optional",
+      "params": [{"name": "after", "type": {"option": "string"}}, {"name": "limit", "type": "u32"}],
+      "returns": "build-page",
+      "fails": "archive-error"
+    },
+    {
+      "name": "search-builds",
+      "caller": "optional",
+      "params": [
+        {"name": "name", "type": {"option": "string"}},
+        {"name": "run", "type": {"option": "u32"}},
+        {"name": "stable", "type": {"option": "bool"}},
+        {"name": "after", "type": {"option": "string"}},
+        {"name": "limit", "type": "u32"}
+      ],
+      "returns": "build-page",
+      "fails": "archive-error"
+    },
+    {
+      "name": "artifacts",
+      "caller": "optional",
+      "params": [{"name": "after", "type": {"option": "string"}}, {"name": "limit", "type": "u32"}],
+      "returns": "artifact-page",
+      "fails": "archive-error"
+    },
+    {
+      "name": "search-artifacts",
+      "caller": "optional",
+      "params": [
+        {"name": "name", "type": {"option": "string"}},
+        {"name": "run", "type": {"option": "u32"}},
+        {"name": "stable", "type": {"option": "bool"}},
+        {"name": "lane", "type": {"option": "s16"}},
+        {"name": "tag", "type": {"option": "string"}},
+        {"name": "after", "type": {"option": "string"}},
+        {"name": "limit", "type": "u32"}
+      ],
+      "returns": "artifact-page",
+      "fails": "archive-error"
+    }
+  ],
+  "children": [
+    {
+      "name": "label",
+      "activation": "project",
+      "keys": [{"name": "name", "type": "string"}],
+      "list": {"method": "labels", "page": "label-page"},
+      "search": {"method": "search-labels", "page": "label-page"},
+      "fails": "archive-error"
+    },
+    {
+      "name": "build",
+      "activation": "project",
+      "keys": [
+        {"name": "name", "type": "string"},
+        {"name": "run", "type": "u32"},
+        {"name": "stable", "type": "bool"}
+      ],
+      "list": {"method": "builds", "page": "build-page"},
+      "search": {"method": "search-builds", "page": "build-page"},
+      "fails": "archive-error"
+    },
+    {
+      "name": "artifact",
+      "activation": "project",
+      "keys": [
+        {"name": "name", "type": "string"},
+        {"name": "run", "type": "u32"},
+        {"name": "stable", "type": "bool"},
+        {"name": "lane", "type": "s16"},
+        {"name": "tag", "type": "string"}
+      ],
+      "list": {"method": "artifacts", "page": "artifact-page"},
+      "search": {"method": "search-artifacts", "page": "artifact-page"},
+      "fails": "archive-error"
+    }
+  ]
+}

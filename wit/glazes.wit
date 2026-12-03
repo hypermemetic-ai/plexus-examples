@@ -1,0 +1,10 @@
+package plexus:glazes@0.0.1;
+
+/// The supplier interface used in the four ways to hold a child.
+interface glazes {
+  recipes: func() -> list<string>;
+}
+
+world glazes-activation {
+  export glazes;
+}

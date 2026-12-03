@@ -787,6 +787,8 @@ dependencies = [
  "rustls",
  "serde",
  "serde_json",
+ "sha2",
+ "syn 2.0.119",
  "tokio",
  "tokio-rustls",
  "tokio-util",
@@ -1084,6 +1086,7 @@ version = "0.0.0"
 dependencies = [
  "futures",
  "plexus",
+ "serde_json",
  "sha2",
  "tempfile",
  "tokio",

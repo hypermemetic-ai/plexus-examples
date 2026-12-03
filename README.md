@@ -7,11 +7,18 @@ Small activations written with `#[plexus::activation]`. Every part of Plexus v2 
 | `kiln` | A kiln and its firing log: an `async fn`, an `impl Stream`, a typed error; the log kept in SQLite through `plexus::Store`. Builds to a wasm component, and natively to the `kiln` process. |
 | `glaze` | Glaze recipes, kept in a `plexus::Store` of their own: a second activation, held beside the kiln. Builds to a wasm component, and natively to the `glaze` process. |
 | `studio` | An activation that holds others: the kiln in its process (`&Kiln`), the glaze activation across a channel (`Box<dyn Activation>`), the `glaze` binary started as its child. Native only. |
-| `showcase` | One small activation per thing the IR can say. The input-stream fixture runs as a native activation. |
+| `showcase` | One small activation per thing the IR can say. The input-stream and keyed-child fixtures run as native activations. |
 | `grant` | A sketch of who is calling and what they may call. An activation is opened with a context, a struct whose fields the server fills or the caller sends as keys of the path (`studio[tenant=acme].kiln[3].fire`); opening answers the application's own proof, remembered per connection, and each method takes it. Roles are expressions over methods (`studio.kiln.** && group:read`) compiled to bitsets, grants are by method alone, and a delegation only narrows. Plain Rust, no Plexus dependency; the studio is called by hand as `#[activation]` would. |
 
 ```sh
 cargo build -p showcase
+cargo build -p showcase --example keyed-children
+axon --run ./target/debug/examples/keyed-children tickets projects --limit 1
+axon --run ./target/debug/examples/keyed-children tickets 'project[user=public,name=laptop]' read
+cargo build -p showcase --example archive
+node --test showcase/tests/archive-client.mjs  # generated clients over stdio; uses a built sibling plexus-rt
+axon --run ./target/debug/examples/archive archive search-artifacts --stable true --limit 1
+axon --run ./target/debug/examples/archive archive 'artifact[name=a%2Cb%3Dc%5Dd.e%252C,run=7,stable=true,lane=-2,tag=main]' read
 cargo build --lib --profile web --target wasm32-unknown-unknown -p kiln -p glaze
                                            # the components: their store is the import plexus:store/sql, so plain cargo, no clang
 scripts/web.sh --manifest-path ../plexus/engine/Cargo.toml
