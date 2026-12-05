@@ -119,7 +119,10 @@ async function draw(page, clients) {
 }
 
 try {
-  const conn = new Connection(socketChannel("ws://__WS_ADDRESS__/"), await Codec.load());
+  // On loopback the socket is the address the binary was started with. Opened through a proxy (the tailnet's
+  // HTTPS), it is this page's own origin at /ws, which the proxy sends to that address.
+  const local = ["127.0.0.1", "localhost", "[::1]"].includes(location.hostname);
+  const conn = new Connection(socketChannel(local ? "ws://__WS_ADDRESS__/" : "wss://" + location.host + "/ws"), await Codec.load());
   await conn.ready;
   const clients = { Elements: await new ElementsClient(conn).bind(), Kiln: await new KilnClient(conn).bind() };
   for await (const page of clients.Elements.page()) await draw(page, clients);
