@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Elements</title>
+<link rel="icon" href="data:,">
+<script type="module">
+import { Codec, Connection, socketChannel } from "./plexus-rt.js";
+import { ElementsClient } from "./elements.js";
+import { KilnClient } from "./kiln.js";
+
+const root = document.querySelector("#root");
+const mounted = new Map();
+const modules = new Map();
+const errors = new Map();
+
+function report(at, message) {
+  errors.get(at)?.remove();
+  errors.delete(at);
+  if (message) {
+    const error = document.createElement("p");
+    error.setAttribute("role", "alert");
+    error.textContent = message;
+    document.body.append(error);
+    errors.set(at, error);
+  }
+}
+
+async function load(elements, version) {
+  if (!modules.has(version)) {
+    const source = await elements.module(version);
+    const bytes = new TextEncoder().encode(source);
+    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+    if (digest.toHex() !== version) throw new Error("module hash mismatch");
+    const url = URL.createObjectURL(new Blob([bytes], { type: "text/javascript" }));
+    try { modules.set(version, await import(url)); }
+    finally { URL.revokeObjectURL(url); }
+  }
+  return modules.get(version);
+}
+
+// Move the live nodes themselves. A rejected mount restores input values,
+// listeners and child targets, including those owned by another place.
+function take(target) {
+  const nodes = [...target.childNodes];
+  const attrs = [...target.attributes].map(a => [a.name, a.value]);
+  target.replaceChildren();
+  return () => {
+    for (const attr of [...target.attributes]) target.removeAttribute(attr.name);
+    for (const [name, value] of attrs) target.setAttribute(name, value);
+    target.replaceChildren(...nodes);
+  };
+}
+
+function swap(slot, module, context) {
+  const { target, handle } = slot;
+  const state = handle?.snapshot();
+  const previous = take(target);
+  let candidate;
+  try {
+    candidate = module.mount(target, { ...context, state });
+    for (const method of ["update", "snapshot", "destroy"]) {
+      if (typeof candidate?.[method] !== "function") throw new Error("missing " + method + "()");
+    }
+  } catch (error) {
+    previous();
+    throw error;
+  }
+  if (handle) {
+    const next = take(target);
+    previous();
+    try { handle.destroy(); } finally { next(); }
+  }
+  slot.handle = candidate;
+}
+
+async function draw(page, clients) {
+  const places = new Map(page.places.map(p => [p.at, p]));
+  const seen = new Set();
+  async function visit(at, mark) {
+    const place = places.get(at);
+    if (!place || seen.has(at)) return;
+    seen.add(at);
+    const slot = mounted.get(at) ?? { target: at === "/" ? root : document.createElement("div") };
+    mounted.set(at, slot);
+    if (mark && slot.target.parentNode !== mark) mark.replaceChildren(slot.target);
+    try {
+      if (slot.version !== place.version || slot.element !== place.element) {
+        const module = await load(clients.Elements, place.version);
+        const services = Object.create(null);
+        for (const entry of place.uses) {
+          const name = entry.split(".")[0];
+          const key = name[0].toUpperCase() + name.slice(1);
+          services[key] = clients[key];
+        }
+        swap(slot, module, { props: JSON.parse(place.props), services });
+      } else if (slot.props !== place.props) {
+        slot.handle.update(JSON.parse(place.props));
+      }
+      Object.assign(slot, { version: place.version, element: place.element, props: place.props });
+      report(at);
+    } catch (error) {
+      report(at, place.element + " (" + at + "): " + error.message);
+    }
+    for (const child of slot.target.querySelectorAll("[data-place]")) {
+      const parentMark = child.parentElement.closest("[data-place]");
+      if (!slot.target.contains(parentMark)) await visit(child.dataset.place, child);
+    }
+  }
+  await visit("/", null);
+  for (const [at, slot] of mounted) {
+    if (seen.has(at)) continue;
+    slot.handle?.destroy();
+    if (slot.target !== root) slot.target.remove();
+    mounted.delete(at);
+    report(at);
+  }
+}
+
+try {
+  const conn = new Connection(socketChannel("ws://__WS_ADDRESS__/"), await Codec.load());
+  await conn.ready;
+  const clients = { Elements: await new ElementsClient(conn).bind(), Kiln: await new KilnClient(conn).bind() };
+  for await (const page of clients.Elements.page()) await draw(page, clients);
+} catch (error) {
+  report("/", error.message);
+}
+</script>
+</head>
+<body><div id="root"></div></body>
+</html>
