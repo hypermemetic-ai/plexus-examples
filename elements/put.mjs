@@ -1,13 +1,13 @@
-import { buildElement } from "./build.mjs";
+import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-export async function connect(port = process.env.ELEMENTS_WS_PORT ?? 4801) {
-  const assets = join(homedir(), ".cache/cargo-target/LAYERS-44/web");
+export async function connect() {
+  const assets = join(homedir(), ".cache/cargo-target/LAYERS-46/web");
   const { ElementsClient } = await import(pathToFileURL(join(assets, "elements.js")));
   const { Codec, Connection, socketChannel } = await import(pathToFileURL(join(assets, "plexus-rt.js")));
-  const channel = socketChannel("ws://127.0.0.1:" + port);
+  const channel = socketChannel("ws://127.0.0.1:4803/");
   try {
     const conn = new Connection(channel, await Codec.load());
     await conn.ready;
@@ -20,11 +20,11 @@ export async function connect(port = process.env.ELEMENTS_WS_PORT ?? 4801) {
 }
 
 if (import.meta.main) {
-  const [name, path] = process.argv.slice(2);
-  if (!path) throw new Error("usage: node elements/put.mjs NAME FILE");
-  const source = await buildElement(path);
+  const [path] = process.argv.slice(2);
+  if (!path) throw new Error("usage: node elements/put.mjs RUNTIME.js");
+  const source = await readFile(path, "utf8");
   const { elements, close } = await connect();
-  try { console.log((await elements.put(name, source)).version); }
+  try { console.log((await elements.put("runtime", source)).version); }
   catch (error) { console.error(error.code, error.payload ?? error.message); process.exitCode = 1; }
   finally { close(); }
 }
