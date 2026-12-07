@@ -18,15 +18,18 @@ fn local_port(port: u16) -> io::Result<u16> {
     Ok(port)
 }
 
-async fn seed(server: Arc<Server>) -> io::Result<()> {
+async fn seed(server: Arc<Server>, assets: &Path) -> io::Result<()> {
     let (near, far) = plexus::pair();
     tokio::spawn(server.serve(far));
     let (conn, driving) = Connection::new(near, None);
     tokio::spawn(driving);
-    for (name, at) in [("heat", "heat"), ("note", "note"), ("app", "/")] {
-        let source = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("modules")
-            .join(format!("{name}.js"));
+    for (name, at) in [
+        ("heat", "heat"),
+        ("note", "note"),
+        ("log", "log"),
+        ("app", "/"),
+    ] {
+        let source = assets.join("modules").join(format!("{name}.js"));
         let module = tokio::fs::read_to_string(source).await?;
         conn.call("elements.put", json!({ "name": name, "module": module }))
             .await
@@ -51,6 +54,9 @@ async fn http(server: Arc<Server>, ws: SocketAddrV4, port: u16, assets: PathBuf)
         "plexus_proto_web.wasm",
         "elements.js",
         "kiln.js",
+        "runtime.js",
+        "place.js",
+        "select.js",
     ] {
         let mime = if file.ends_with(".wasm") {
             "application/wasm"
@@ -63,7 +69,7 @@ async fn http(server: Arc<Server>, ws: SocketAddrV4, port: u16, assets: PathBuf)
             get(move || async move { ([(CONTENT_TYPE, mime)], body) }),
         );
     }
-    seed(server).await?;
+    seed(server, &assets).await?;
     println!("http://{addr}/");
     axum::serve(listener, app).await
 }
@@ -91,7 +97,7 @@ fn main() -> io::Result<()> {
     local_port(ws.port())?;
     let port = local_port(
         env::var("ELEMENTS_HTTP_PORT")
-            .unwrap_or_else(|_| "4798".into())
+            .unwrap_or_else(|_| "4802".into())
             .parse()
             .map_err(io::Error::other)?,
     )?;

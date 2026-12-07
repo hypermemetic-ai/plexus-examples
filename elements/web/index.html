@@ -3,9 +3,43 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Elements</title>
+<title>The firing room</title>
+<style>
+* { box-sizing:border-box }
+body { margin:0; background:#eef2ed; color:#163e42; font:16px/1.5 "Source Sans 3",sans-serif }
+.tools { min-height:55px; display:flex; align-items:center; gap:16px; flex-wrap:wrap; padding:8px 4vw; border-bottom:1px solid #cad6cf }
+button, input { font:inherit }
+button { cursor:pointer; border:1px solid #74918c; padding:5px 15px; border-radius:5px; background:transparent; color:inherit }
+button[aria-pressed=true], .log button { background:#184644; color:white }
+.room { max-width:1020px; padding:24px 32px 48px; margin:auto }
+h1 { font:normal clamp(44px,6.5vw,80px)/1.12 "Instrument Serif",Georgia,serif; letter-spacing:-.055em; margin:10px 0 22px }
+.bench { display:grid; grid-template-columns:1.4fr 1fr; gap:18px }
+[data-place=log] { grid-column:1/-1 }
+h2,.note label { font:600 21px/1.25 "Source Sans 3",sans-serif; margin:0 }
+.heat,.note,.log { padding:22px 26px; border-radius:10px }
+.heat { color:#f2f8ee; background:#193f46 }
+.heat header,.heat footer,.log header { display:flex; align-items:center; justify-content:space-between; gap:12px }
+.heat header span { text-transform:capitalize; color:#bdd5c9 }
+.heat strong { display:block; font:normal 60px/1.15 Georgia,serif; margin:8px 0 }
+.trace { display:flex; align-items:flex-end; height:54px; gap:3px; border-bottom:1px solid #79948e }
+.trace i { width:3.6%; background:#ffc68d }
+.heat footer { padding-top:9px; font-size:14px }
+.note { background:#fffdf6; border-left:5px solid #d4a780; height:100% }
+.note textarea { width:100%; margin-top:12px; padding:0 3px; height:145px; resize:vertical; border:0; font:18px/29px Georgia,serif; color:#274c49; background:repeating-linear-gradient(transparent 0 28px,#d9ded2 28px 29px) }
+.log { background:#fffdf6; border:1px solid #d3d9cb }
+.log ul { padding:0; margin:12px 0 0; list-style:none }
+.log li { background:#fffdf6; padding:8px 0; border-top:1px solid #d6dfd4 }
+.log output:empty { display:none }
+#outline { position:fixed; z-index:5; pointer-events:none; outline:3px solid #c84618; outline-offset:3px; border-radius:3px }
+.pin { position:fixed; top:0; left:0; z-index:4; background:#a23f17; color:white; border:0; border-radius:50%; width:23px; height:23px; padding:0 }
+[role=alert] { max-width:960px; margin:5px auto; white-space:pre-wrap }
+@media(max-width:660px) { .bench { grid-template-columns:1fr } .room { padding:18px } }
+</style>
 <link rel="icon" href="data:,">
+<script type="importmap">{"imports":{"layers/runtime":"/runtime.js"}}</script>
 <script type="module">
+import { selection } from "./select.js";
+import { openPlace } from "./place.js";
 import { Codec, Connection, socketChannel } from "./plexus-rt.js";
 import { ElementsClient } from "./elements.js";
 import { KilnClient } from "./kiln.js";
@@ -40,42 +74,24 @@ async function load(elements, version) {
   return modules.get(version);
 }
 
-// Move the live nodes themselves. A rejected mount restores input values,
-// listeners and child targets, including those owned by another place.
-function take(target) {
-  const nodes = [...target.childNodes];
-  const attrs = [...target.attributes].map(a => [a.name, a.value]);
-  target.replaceChildren();
-  return () => {
-    for (const attr of [...target.attributes]) target.removeAttribute(attr.name);
-    for (const [name, value] of attrs) target.setAttribute(name, value);
-    target.replaceChildren(...nodes);
-  };
+function snapshot() {
+  return { url: location.href, places: Object.fromEntries([...mounted]
+    .filter(([, slot]) => slot.version)
+    .map(([at, slot]) => [at, { element: slot.element, version: slot.version, state: slot.handle.state() }])) };
 }
 
-function swap(slot, module, context) {
-  const { target, handle } = slot;
-  const state = handle?.snapshot();
-  const previous = take(target);
-  let candidate;
-  try {
-    candidate = module.mount(target, { ...context, state });
-    for (const method of ["update", "snapshot", "destroy"]) {
-      if (typeof candidate?.[method] !== "function") throw new Error("missing " + method + "()");
-    }
-  } catch (error) {
-    previous();
-    throw error;
-  }
-  if (handle) {
-    const next = take(target);
-    previous();
-    try { handle.destroy(); } finally { next(); }
-  }
-  slot.handle = candidate;
+function apply(snapshot) {
+  // Decode the whole request before sending any update.
+  const edits = Object.entries(snapshot.places).map(([at, entry]) => {
+    const slot = mounted.get(at);
+    if (!slot?.version || slot.element !== entry.element || slot.version !== entry.version)
+      throw Error(at + " changed; read the page again");
+    return [slot.handle, slot.handle.decode(entry.state)];
+  });
+  for (const [handle, model] of edits) handle.apply(model);
 }
 
-async function draw(page, clients) {
+async function draw(page, clients, tool) {
   const places = new Map(page.places.map(p => [p.at, p]));
   const seen = new Set();
   async function visit(at, mark) {
@@ -94,15 +110,21 @@ async function draw(page, clients) {
           const key = name[0].toUpperCase() + name.slice(1);
           services[key] = clients[key];
         }
-        swap(slot, module, { props: JSON.parse(place.props), services });
+        slot.handle ??= await openPlace(at, slot.target);
+        report(at, await slot.handle.replace(module, place, services));
       } else if (slot.props !== place.props) {
-        slot.handle.update(JSON.parse(place.props));
+        slot.handle.props(JSON.parse(place.props));
       }
+      if (slot.failed && slot.version === place.version) report(at);
+      slot.failed = false;
+      Object.assign(slot.target.dataset, { owner: place.element, placeName: at });
       Object.assign(slot, { version: place.version, element: place.element, props: place.props });
-      report(at);
     } catch (error) {
+      slot.failed = true;
       report(at, place.element + " (" + at + "): " + error.message);
     }
+    // The renderer flushes new props in a microtask, including in a hidden tab.
+    await Promise.resolve();
     for (const child of slot.target.querySelectorAll("[data-place]")) {
       const parentMark = child.parentElement.closest("[data-place]");
       if (!slot.target.contains(parentMark)) await visit(child.dataset.place, child);
@@ -111,10 +133,29 @@ async function draw(page, clients) {
   await visit("/", null);
   for (const [at, slot] of mounted) {
     if (seen.has(at)) continue;
-    slot.handle?.destroy();
+    await slot.handle?.destroy();
     if (slot.target !== root) slot.target.remove();
     mounted.delete(at);
     report(at);
+  }
+  tool.comments(page.comments);
+}
+
+async function answer(elements, tool, settled) {
+  const tab = crypto.randomUUID();
+  for await (const ask of elements.follow(tab, location.href)) {
+    let value = null, refusal;
+    try {
+      await settled();
+      switch (ask.action) {
+        case "snapshot": value = snapshot(); break;
+        case "submit": apply(JSON.parse(ask.body)); value = true; break;
+        case "select": value = tool.set(JSON.parse(ask.body)); break;
+        default: throw Error("unknown request");
+      }
+    } catch (error) { refusal = error.message; }
+    try { await elements.reply(tab, ask.serial, JSON.stringify(value), refusal); }
+    catch (error) { if (error.payload?.tag !== "missing") throw error; }
   }
 }
 
@@ -125,11 +166,22 @@ try {
   const conn = new Connection(socketChannel(local ? "ws://__WS_ADDRESS__/" : "wss://" + location.host + "/ws"), await Codec.load());
   await conn.ready;
   const clients = { Elements: await new ElementsClient(conn).bind(), Kiln: await new KilnClient(conn).bind() };
-  for await (const page of clients.Elements.page()) await draw(page, clients);
+  const tool = selection(root, clients.Elements);
+  let drawing, following;
+  for await (const page of clients.Elements.page()) {
+    drawing = draw(page, clients, tool);
+    await drawing;
+    following ??= answer(clients.Elements, tool, () => drawing).catch(error => report("tab", error.message));
+  }
 } catch (error) {
   report("/", error.message);
 }
 </script>
 </head>
-<body><div id="root"></div></body>
+<body>
+<header class="tools"><button id="select" aria-pressed="false">Select a control</button>
+<output id="selected"></output>
+<form id="comment-form" hidden><input name="text" required aria-label="Comment" placeholder="Write a comment"><button>Leave comment</button></form></header>
+<div id="root"></div><div id="outline" hidden></div><div id="pins"></div>
+</body>
 </html>
