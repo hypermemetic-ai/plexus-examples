@@ -1,4 +1,5 @@
 mod declaration;
+mod tabs;
 
 /// Content-addressed modules and the places that display them.
 #[plexus::activation]
@@ -24,7 +25,23 @@ pub mod elements {
         pub props: String,
         pub uses: Vec<String>,
     }
+    pub struct OpenPage {
+        pub id: String,
+        pub url: String,
+    }
+    pub struct Ask {
+        pub serial: u32,
+        pub action: String,
+        pub body: plexus::Json,
+    }
+    pub struct KeptComment {
+        pub place: String,
+        pub element: String,
+        pub key: String,
+        pub text: String,
+    }
     pub struct PageState {
+        pub comments: Vec<KeptComment>,
         pub places: Vec<Placed>,
     }
     pub enum ElementsError {
@@ -35,6 +52,7 @@ pub mod elements {
     }
     pub struct Elements {
         store: Store,
+        tabs: crate::tabs::Tabs,
         methods: BTreeSet<String>,
         readers: RefCell<Vec<mpsc::UnboundedSender<Arc<PageState>>>>,
     }
@@ -70,12 +88,28 @@ pub mod elements {
             Self {
                 store: Store::open("elements", include_str!("schema.sql")),
                 methods,
+                tabs: Default::default(),
                 readers: RefCell::default(),
             }
         }
 
-        fn snapshot(&self) -> PageState {
+        fn layout(&self) -> PageState {
             PageState {
+                comments: self
+                    .store
+                    .query(
+                        "SELECT place, element, key, text FROM comment ORDER BY rowid",
+                        &[],
+                        |r| {
+                            Ok(KeptComment {
+                                place: r.get(0)?,
+                                element: r.get(1)?,
+                                key: r.get(2)?,
+                                text: r.get(3)?,
+                            })
+                        },
+                    )
+                    .expect("read comments"),
                 places: self
                     .store
                     .query("SELECT * FROM resolved ORDER BY at", &[], placed)
@@ -86,7 +120,7 @@ pub mod elements {
         fn changed(&self) {
             let mut readers = self.readers.borrow_mut();
             if !readers.is_empty() {
-                let page = Arc::new(self.snapshot());
+                let page = Arc::new(self.layout());
                 readers.retain(|tx| tx.unbounded_send(page.clone()).is_ok());
             }
         }
@@ -183,7 +217,93 @@ pub mod elements {
             let mut readers = self.readers.borrow_mut();
             readers.retain(|tx| !tx.is_closed());
             readers.push(tx);
-            stream::iter([self.snapshot()]).chain(rx.map(|page| (*page).clone()))
+            stream::iter([self.layout()]).chain(rx.map(|page| (*page).clone()))
+        }
+
+        /// Register this tab for the lifetime of its request stream.
+        pub fn follow(
+            &self,
+            tab: String,
+            url: String,
+        ) -> Result<impl Stream<Item = Ask>, ElementsError> {
+            self.tabs.follow(tab, url)
+        }
+
+        pub async fn pages(&self) -> Vec<OpenPage> {
+            self.tabs.list()
+        }
+
+        pub async fn snapshot(&self, tab: String) -> Result<plexus::Json, ElementsError> {
+            self.tabs
+                .ask(&tab, "snapshot", plexus::Json("null".into()))
+                .await
+        }
+
+        pub async fn submit(
+            &self,
+            tab: String,
+            state: plexus::Json,
+        ) -> Result<plexus::Json, ElementsError> {
+            self.tabs.ask(&tab, "submit", state).await
+        }
+
+        pub async fn select(
+            &self,
+            tab: String,
+            enabled: bool,
+        ) -> Result<plexus::Json, ElementsError> {
+            self.tabs
+                .ask(&tab, "select", plexus::Json(enabled.to_string()))
+                .await
+        }
+
+        pub async fn reply(
+            &self,
+            tab: String,
+            serial: u32,
+            value: plexus::Json,
+            refusal: Option<String>,
+        ) -> Result<bool, ElementsError> {
+            self.tabs.reply(
+                &tab,
+                serial,
+                refusal.map_or(Ok(value), |s| Err(ElementsError::Invalid(s))),
+            )?;
+            Ok(true)
+        }
+
+        /// Keep a comment against the control's three-part name.
+        pub async fn comment(
+            &self,
+            place: String,
+            element: String,
+            key: String,
+            text: String,
+        ) -> Result<KeptComment, ElementsError> {
+            if [&place, &element, &key, &text]
+                .iter()
+                .any(|s| s.trim().is_empty())
+            {
+                return Err(ElementsError::Invalid(
+                    "comment needs place, element, key and text".into(),
+                ));
+            }
+            self.store.execute(
+                "INSERT INTO comment VALUES (?, ?, ?, ?)",
+                &[
+                    place.as_str().into(),
+                    element.as_str().into(),
+                    key.as_str().into(),
+                    text.as_str().into(),
+                ],
+            )?;
+            self.changed();
+            Ok(KeptComment {
+                place,
+                element,
+                key,
+                text,
+            })
         }
 
         /// Read the exact text kept under this SHA-256.

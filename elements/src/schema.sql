@@ -21,3 +21,9 @@ SELECT p.at, p.element, m.version, p.pin, p.props, m.uses
 FROM place p JOIN module m ON m.version = coalesce(p.pin, (
     SELECT version FROM history WHERE name = p.element ORDER BY seq DESC LIMIT 1
 ));
+CREATE TABLE IF NOT EXISTS comment (
+    place TEXT NOT NULL,
+    element TEXT NOT NULL,
+    key TEXT NOT NULL,
+    text TEXT NOT NULL
+);
