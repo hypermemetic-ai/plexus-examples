@@ -8,17 +8,15 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
-import { buildElement } from "../build.mjs";
-import { connect } from "../put.mjs";
+import { checkAuthoring, checkSaves } from "./authoring.mjs";
 
 const run = promisify(execFile);
 const dir = fileURLToPath(new URL("../", import.meta.url));
-const target = join(homedir(), ".cache/cargo-target/LAYERS-44");
+const target = join(homedir(), ".cache/cargo-target/LAYERS-46");
 const require = createRequire(import.meta.url);
 const { chromium } = require(join(homedir(), "dev/controlflow/hypermemetic/menger/perf/node_modules/playwright"));
-const url = "http://127.0.0.1:4802/";
-const address = "ws://127.0.0.1:4801/";
-const shots = join(dir, "screenshots");
+const url = "http://127.0.0.1:4804/";
+const address = "ws://127.0.0.1:4803/";
 const pass = name => console.log("PASS " + name);
 
 async function ax(place, ...args) {
@@ -36,10 +34,12 @@ async function eventually(fn, label) {
 }
 await mkdir(target, { recursive: true });
 const data = await mkdtemp(join(target, "browser-"));
+const shots = join(data, "screenshots");
+await mkdir(shots);
 const server = spawn("./run.sh", [], { cwd: dir, env: { ...process.env, ELEMENTS_DATA: data },
   stdio: ["ignore", "pipe", "inherit"] });
 const exit = once(server, "exit");
-let browser, peer;
+let browser;
 try {
   // Only test the process we started, including when another demo owns these ports.
   await Promise.race([
@@ -48,7 +48,6 @@ try {
     } throw Error("test service exited before listening"); })(),
     exit.then(([code]) => { throw Error("test service exited " + code); }),
   ]);
-  peer = await connect();
   browser = await chromium.launch();
   const page = await browser.newPage({ viewport: { width: 1100, height: 800 } });
   page.setDefaultTimeout(8000);
@@ -58,12 +57,15 @@ try {
   page.on("load", () => loads++);
   const source = name => readFile(join(dir, "src", name + ".effect-ui.ts"), "utf8");
   const note = await source("note"), log = await source("log");
-  const put = async (name, code) => {
+  const author = async (name, code) => {
     const file = join(data, name + ".ts");
     await writeFile(file, code);
-    return (await peer.elements.put(name, await buildElement(file))).version;
+    return (await ax("elements", "author", "--name", name, "--source", "@" + file)).version;
   };
-  await page.goto(url);
+  const context = { ax, author, page, browser, url, data, dir, note, log, pass, eventually };
+  await checkAuthoring(context);
+  await checkSaves(context);
+  await author("note", note);
   const field = page.getByRole("textbox", { name: "Firing notes" });
   const count = page.locator("[data-count]");
   await field.waitFor();
@@ -86,22 +88,22 @@ try {
   assert.deepEqual(snap.places.heat.state, {});
   pass("nothing of the kiln's");
   const heat = await source("heat");
-  await put("heat", heat.replace("Kiln temperature", "Chamber temperature"));
+  await author("heat", heat.replace("Kiln temperature", "Chamber temperature"));
   await page.getByRole("heading", { name: "Chamber temperature" }).waitFor();
   await eventually(async () => +await count.innerText() > 0 && +await count.innerText() < 12,
     "new heat version did not re-read the kiln");
 
   await field.evaluate(el => { window.originalField = el; el.setSelectionRange(4, 4); });
-  await put("note", note.replace("Observations from this firing…", "Record the glaze"));
+  await author("note", note.replace("Observations from this firing…", "Record the glaze"));
   await page.getByPlaceholder("Record the glaze").waitFor();
   assert.deepEqual(await field.evaluate(el => [el === originalField, document.activeElement === el,
     el.selectionStart, el.selectionEnd, el.value]), [true, true, 4, 4, "typed, still here"]);
-  pass("typed text and focus");
+  pass("typed text through an authoring");
   const app = await source("app");
-  await put("app", app.replace("The firing room", "Evening firing"));
+  await author("app", app.replace("The firing room", "Evening firing"));
   await page.getByRole("heading", { name: "Evening firing" }).waitFor();
   assert.equal(await field.evaluate(el => el === originalField && document.activeElement === el), true);
-  await put("app", app);
+  await author("app", app);
   await page.getByRole("heading", { name: "The firing room" }).waitFor();
   pass("application replacement keeps its child places");
 
@@ -115,7 +117,7 @@ try {
     };
     sampleRows();
   });
-  await put("log", rowCode);
+  await author("log", rowCode);
   await page.getByText("Check the glaze").waitFor();
   // Pause the browser's actual entry animation inside its active interval.
   await page.waitForFunction(() => {
@@ -150,12 +152,12 @@ try {
   pass("a state that does not fit");
 
   const renamed = note.replaceAll(/\btext\b/g, "body");
-  await put("note", renamed + "\nexport const migrate = old => ({ body: old.text });");
+  await author("note", renamed + "\nexport const migrate = old => ({ body: old.text });");
   await page.getByText("note migrated its Model").waitFor();
   assert.deepEqual((await snapshot()).places.note.state, { body: "agent wrote this" });
   assert.equal(await field.inputValue(), "agent wrote this");
   pass("a field renamed");
-  await put("note", note);
+  await author("note", note);
   await page.getByText(/note began again.*text/s).waitFor();
   assert.equal(await field.inputValue(), "");
   pass("no way over");
@@ -184,7 +186,7 @@ try {
   await page.keyboard.press("Escape");
   assert.equal(await page.locator("#select").getAttribute("aria-pressed"), "false");
   pass("the bar is selected, and Escape ends selecting");
-  await put("log", rowCode.replace("Firing log", "Kiln logbook"));
+  await author("log", rowCode.replace("Firing log", "Kiln logbook"));
   await page.getByRole("heading", { name: "Kiln logbook" }).waitFor();
   const assertPin = p => eventually(async () => p.evaluate(() => {
     const pin = document.querySelector(".pin"), row = document.querySelector('.log [data-key="vent"]');
@@ -211,7 +213,7 @@ try {
   await other.getByText("Firing complete").waitFor();
   assert.equal((await ax("kiln", "log")).length, firings.length + 1);
   pass("the same button fires with selection off");
-  await put("log", log);
+  await author("log", log);
   await other.waitForFunction(() => document.getAnimations().some(a => a.animationName === "row-out"));
   pass("the element animates a departing row");
   await page.close();
@@ -221,7 +223,6 @@ try {
   assert.deepEqual(errors, []);
 } finally {
   await browser?.close();
-  peer?.close();
   server.kill("SIGTERM");
   await exit;
 }
