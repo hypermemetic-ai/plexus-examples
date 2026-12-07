@@ -19,6 +19,8 @@ fn types_erase_and_bindings_link_to_one_runtime() {
     assert!(!module.contains("Item") && !module.contains("Something"));
     assert_eq!(crate::declaration::uses(&module).unwrap(), ["kiln.heat"]);
     assert_eq!(module, build(source).unwrap());
+    let script = build(&format!("#!/usr/bin/env js\n{source}")).unwrap();
+    assert_eq!(crate::declaration::uses(&script).unwrap(), ["kiln.heat"]);
     assert_ne!(module, build(&format!("{source} ")).unwrap());
 }
 
@@ -52,7 +54,8 @@ fn refuses_at_the_source() {
     for declaration in ["[...other]", "[method]", "[,]", "makeUses()"] {
         assert!(build(&format!("export const uses = {declaration}")).is_err());
     }
-    let Err(ElementsError::Invalid(error)) = build("// α\r\nexport const uses = ['kiln.haet'];")
+    let Err(ElementsError::UnknownMethod(error)) =
+        build("// α\r\nexport const uses = ['kiln.haet'];")
     else {
         panic!()
     };
