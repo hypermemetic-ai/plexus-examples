@@ -1,10 +1,11 @@
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{
-    ArrayExpressionElement, BindingPatternKind, Declaration, Expression, Statement,
-    VariableDeclarationKind,
+    ArrayExpressionElement, BindingPatternKind, Declaration, Expression, Program, Statement,
+    StringLiteral, VariableDeclarationKind,
 };
+use oxc_diagnostics::OxcDiagnostic;
 use oxc_parser::Parser;
-use oxc_span::SourceType;
+use oxc_span::{GetSpan, SourceType, Span};
 
 use crate::elements::ElementsError;
 
@@ -15,7 +16,15 @@ pub(crate) fn uses(source: &str) -> Result<Vec<String>, ElementsError> {
     if let Some(error) = parsed.errors.first() {
         return Err(ElementsError::Invalid(error.to_string()));
     }
-    for statement in &parsed.program.body {
+    literals(&parsed.program)
+        .map(|items| items.iter().map(|s| s.value.to_string()).collect())
+        .map_err(|e| ElementsError::Invalid(e.to_string()))
+}
+
+pub(crate) fn literals<'a>(
+    program: &'a Program,
+) -> Result<Vec<&'a StringLiteral<'a>>, OxcDiagnostic> {
+    for statement in &program.body {
         let Statement::ExportNamedDeclaration(export) = statement else {
             continue;
         };
@@ -26,22 +35,25 @@ pub(crate) fn uses(source: &str) -> Result<Vec<String>, ElementsError> {
             if let BindingPatternKind::BindingIdentifier(id) = &var.id.kind
                 && id.name == "uses"
                 && vars.kind == VariableDeclarationKind::Const
-                && let Some(Expression::ArrayExpression(array)) = &var.init
             {
+                let Some(Expression::ArrayExpression(array)) =
+                    var.init.as_ref().map(Expression::get_inner_expression)
+                else {
+                    return Err(
+                        OxcDiagnostic::error("expected a literal uses array").with_label(var.span)
+                    );
+                };
                 return array
                     .elements
                     .iter()
                     .map(|item| match item {
-                        ArrayExpressionElement::StringLiteral(s) => Ok(s.value.to_string()),
-                        _ => Err(ElementsError::Invalid(
-                            "uses requires string literals".into(),
-                        )),
+                        ArrayExpressionElement::StringLiteral(s) => Ok(s.as_ref()),
+                        _ => Err(OxcDiagnostic::error("uses requires string literals")
+                            .with_label(item.span())),
                     })
                     .collect();
             }
         }
     }
-    Err(ElementsError::Invalid(
-        "expected export const uses = [...]".into(),
-    ))
+    Err(OxcDiagnostic::error("expected export const uses = [...]").with_label(Span::default()))
 }

@@ -27,3 +27,7 @@ CREATE TABLE IF NOT EXISTS comment (
     key TEXT NOT NULL,
     text TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS authored (
+    version TEXT PRIMARY KEY REFERENCES module,
+    source TEXT NOT NULL
+);

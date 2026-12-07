@@ -130,3 +130,28 @@ fn a_comment_is_listed_and_taken_away() {
         assert!(matches!(e.uncomment(kept.id).await, Err(ElementsError::Missing(_))));
     })
 }
+
+#[test]
+fn authored_source_follows_the_module_hash() {
+    block_on(async {
+        let e = service();
+        let a = "// note\r\nexport const uses: string[] = [];\r\n";
+        let b = a.replace("string[]", "unknown[]");
+        let first = e.author("note".into(), a.into()).await.unwrap().version;
+        let next = e.author("note".into(), b.clone()).await.unwrap().version;
+        assert_ne!(first, next);
+        assert_eq!(e.source(first.clone()).await.unwrap(), a);
+        assert_eq!(e.source(next.clone()).await.unwrap(), b);
+        let module = e.module(first.clone()).await.unwrap();
+        use sha2::{Digest, Sha256};
+        assert_eq!(format!("{:x}", Sha256::digest(&module)), first);
+
+        // A database can already contain a put-only version at the same head.
+        let old = service();
+        old.put("note".into(), module).await.unwrap();
+        assert!(matches!(old.source(first.clone()).await, Err(ElementsError::Missing(_))));
+        old.author("note".into(), a.into()).await.unwrap();
+        assert_eq!(old.source(first.clone()).await.unwrap(), a);
+        assert_eq!(old.list().await[0].versions, [first]);
+    })
+}

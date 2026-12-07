@@ -1,3 +1,4 @@
+mod compile;
 mod declaration;
 mod tabs;
 
@@ -11,6 +12,9 @@ pub mod elements {
     use std::{cell::RefCell, sync::Arc};
 
     pub struct Kept {
+        pub version: String,
+    }
+    pub struct Authored {
         pub version: String,
     }
     pub struct Element {
@@ -130,6 +134,39 @@ pub mod elements {
 
         /// Keep a module and move its name to this version.
         pub async fn put(&self, name: String, module: String) -> Result<Kept, ElementsError> {
+            self.keep(name, module, None)
+        }
+
+        /// Compile one Effect UI source and keep its exact text with the new version.
+        pub async fn author(
+            &self,
+            name: String,
+            source: String,
+        ) -> Result<Authored, ElementsError> {
+            let module = crate::compile::compile(&name, &source, &self.methods)?;
+            let kept = self.keep(name, module, Some(source))?;
+            Ok(Authored {
+                version: kept.version,
+            })
+        }
+
+        /// Read a version exactly as authored.
+        pub async fn source(&self, version: String) -> Result<String, ElementsError> {
+            self.store
+                .query_one(
+                    "SELECT source FROM authored WHERE version=?",
+                    &[version.as_str().into()],
+                    |r| r.get(0),
+                )?
+                .ok_or(ElementsError::Missing(version))
+        }
+
+        fn keep(
+            &self,
+            name: String,
+            module: String,
+            source: Option<String>,
+        ) -> Result<Kept, ElementsError> {
             let uses = crate::declaration::uses(&module)?;
             for entry in &uses {
                 if !self.methods.contains(entry) {
@@ -145,9 +182,6 @@ pub mod elements {
                     std::slice::from_ref(&name),
                     |r| r.get(0),
                 )?;
-                if head.as_ref() == Some(&version) {
-                    return Ok(false);
-                }
                 db.execute(
                     "INSERT OR IGNORE INTO module VALUES (?, ?, ?)",
                     &[
@@ -156,6 +190,15 @@ pub mod elements {
                         serde_json::to_string(&uses).unwrap().into(),
                     ],
                 )?;
+                if let Some(source) = source {
+                    db.execute(
+                        "INSERT OR IGNORE INTO authored(version, source) VALUES (?, ?)",
+                        &[hash.clone(), source.into()],
+                    )?;
+                }
+                if head.as_ref() == Some(&version) {
+                    return Ok(false);
+                }
                 // Re-putting an older version promotes the existing association.
                 db.execute(
                     "INSERT OR REPLACE INTO history(name, version) VALUES (?, ?)",
