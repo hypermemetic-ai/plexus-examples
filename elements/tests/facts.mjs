@@ -21,9 +21,11 @@ try {
   await page.waitForFunction(() => window.probe);
   const field = page.locator("textarea");
   await field.focus();
+  let prefix = "";
   for (const char of "kiln") {
+    prefix += char;
     await field.pressSequentially(char);
-    assert.deepEqual(await page.evaluate(() => probe.model()), { text: await field.inputValue() });
+    assert.deepEqual(await page.evaluate(() => probe.model()), { text: prefix });
   }
   assert.equal(await field.inputValue(), "kiln");
   console.log("PASS 1: each keystroke reached root.model() before blur");
@@ -34,6 +36,8 @@ try {
   await page.waitForFunction(() => document.querySelector("output").textContent === "kiln");
   assert.equal(await page.evaluate(() => probe.same()), true);
   console.log("PASS 3: the changed view retained its textarea and output nodes");
+  assert.equal(await page.evaluate(() => probe.negativeControl()), false);
+  console.log("PASS negative control: a deliberately rebuilt subtree fails the identity predicate");
 } finally {
   await browser.close();
 }

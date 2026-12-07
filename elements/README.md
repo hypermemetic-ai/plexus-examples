@@ -1,60 +1,84 @@
 # The firing room
 
-Open [the page](http://127.0.0.1:4798/) to watch the kiln and write a firing note. The heading and both panels are ES modules in the elements store. A put changes the open page.
-
-## Run
-
-From the examples worktree, with Node 24.2+ and the Rust target `wasm32-unknown-unknown` installed, run
+From the LAYERS-44 examples worktree, start the demo in the foreground.
 
 ```sh
 ./elements/run.sh
 ```
 
-The script builds the native service and browser codec, strips the types from the sibling runtime and both macro-generated clients, and runs the service in the foreground. HTTP listens on 127.0.0.1:4798 and WebSocket on 127.0.0.1:4797. Each start puts the three files in `elements/modules/` and places them at their following names, with `app` at `/`. Older versions remain readable. Data and build products live under `~/.cache/cargo-target/LAYERS-42/`. Ctrl-C stops the service.
+Open [the firing room](http://127.0.0.1:4802/) in Chromium. WebSocket listens on 127.0.0.1:4801. Through the HTTPS proxy the same page connects to its own origin at `/ws`. Ctrl-C stops the service.
 
-If a port is occupied, set `ELEMENTS_HTTP_PORT` or `ELEMENTS_WS_PORT` before running. Also set the latter for the put commands if using a different WebSocket port. `ELEMENTS_DATA` selects a different database directory.
+On this machine the script uses Node 24, the Rust wasm32-unknown-unknown target, and the installed packages in `~/dev/controlflow/hypermemetic/plexus-ui-LAYERS-39/node_modules`. It builds one shared browser runtime, compiles the four TypeScript sources locally, builds the codec and generated service clients, then starts the native binary. Startup puts the four modules and places app at `/`, with heat, note and log in its named places. Build products, generated modules and the default SQLite stores are under `~/.cache/cargo-target/LAYERS-44`.
 
-## Change an open page
+## Build and put a change
 
-With the page open, run these commands from the worktree root in a second terminal. The first put changes the heat label. The second restores the checked-in module.
+With the page open, run this in a second terminal from the worktree root.
 
 ```sh
-sed 's/Kiln temperature/Chamber temperature/' elements/modules/heat.js > /tmp/LAYERS-42-warmer.js
-node elements/put.mjs heat /tmp/LAYERS-42-warmer.js
-node elements/put.mjs heat elements/modules/heat.js
+work="$HOME/.cache/cargo-target/LAYERS-44"
+sed 's/Observations from this firing…/What changed in the glaze?/' \
+  elements/src/note.effect-ui.ts > "$work/note.effect-ui.ts"
+node elements/put.mjs note "$work/note.effect-ui.ts"
 ```
 
-For an edited root or note, put its file the same way.
+The put tool builds the source and prints the SHA-256 of the stored JavaScript. To inspect the module separately and then restore the original note, run
 
 ```sh
-node elements/put.mjs app elements/modules/app.js
-node elements/put.mjs note elements/modules/note.js
+node elements/build.mjs "$work/note.effect-ui.ts" "$work/changed-note.js"
+node elements/put.mjs note elements/src/note.effect-ui.ts
 ```
 
-Each command prints the SHA-256 of the exact source text. Putting an older version promotes it to the head of its name. A pinned place holds its chosen hash. Props are JSON text on the wire and decoded values at mount and update.
+## Ask the open page
 
-## Author an element
-
-Declare dependencies with a top-level `export const uses = ["kiln.heat"]` or `export const uses = []`. Put parses the array of string literals and checks each entry against the served interfaces. At mount, `services.Kiln` is the generated kiln client if the module declared a kiln method. The client is scoped by activation. Code runs in the page as a trusted local author.
-
-Export a synchronous `mount(target, { props, services, state })` that draws inside the target and returns `update(props)`, `snapshot()`, and `destroy()`. Return local state from `snapshot` and release streams and listeners in `destroy`. A parent draws child locations with `data-place` marks. On replacement the host reuses the target and moves existing child targets to the new marks. If an import or mount throws, the previous element stays active. A throwing module is responsible for any side effects it started outside the target.
-
-## Run the checks
-
-From the worktree root, run the activation tests with an in-memory store.
+Type into the note. With one tab open, these commands list it and read its unsaved Model. With several tabs, choose the corresponding id from the list.
 
 ```sh
-export CARGO_TARGET_DIR="$HOME/.cache/cargo-target/LAYERS-42"
+ws=ws://127.0.0.1:4801/
+work="$HOME/.cache/cargo-target/LAYERS-44"
+export XDG_CACHE_HOME="$work"
+axon -j "$ws" elements pages
+tab=$(axon -j "$ws" elements pages | jq -er '.[0].id')
+axon -j "$ws" elements snapshot --tab "$tab" > "$work/snapshot.json"
+jq . "$work/snapshot.json"
+```
+
+Submit just the note's entry. The version and element identify the view to which the edit applies.
+
+```sh
+jq '{places:{note:(.places.note | .state.text = "Check the witness cone")}}' \
+  "$work/snapshot.json" > "$work/edit.json"
+axon -j "$ws" elements submit --tab "$tab" --state "@$work/edit.json"
+```
+
+Turn on selection, hover over a row or button, and click to read its three-part name. Leave a comment either in the page's selection form or with the command below. Toggle selection off to use the kiln button.
+
+```sh
+axon -j "$ws" elements select --tab "$tab" --enabled true
+axon -j "$ws" elements comment --place log --element log --key vent --text 'Check before firing'
+axon -j "$ws" elements select --tab "$tab" --enabled false
+```
+
+## Authoring
+
+Each `src/*.effect-ui.ts` exports a default `Html.component(…).make(…)` and a literal `export const uses = […];`. An optional `layer(services)` supplies its Effect commands or queries. The heat source follows the kiln through a stream query. Its Model is an empty struct. A new version reads the service again.
+
+The host encodes and decodes Models with `Schema.toCodecJson`. When a saved value fails to decode, an optional `migrate(oldEncoded)` returns the new encoded value. Without it, the new version starts from its own `init` and the page displays the schema error. A shared-state submission validates every referenced place before applying the first edit.
+
+Use `.key("vent")` on a view node for a durable comment target. Keyed ancestors distinguish repeated keys in separate groups. The host reflects view keys into DOM attributes. For unkeyed views it derives names from the view's tag, id, field name, label, title, click message or text. Indistinguishable unkeyed nodes have only a live-node identity. A separate tab needs a distinguishable view key to resolve a pin on those nodes. Text belongs to its enclosing element.
+
+The optional `css` export supplies a stylesheet. A `transition` string asks the host to start a browser view transition around the replacement. Log gives each row `view-transition-name:match-element` and styles the entry and exit snapshots with its own keyframes.
+
+## Checks
+
+Run from the worktree root. Stop the foreground demo before the browser check, which starts its own service on 4801 and 4802 with a fresh store under the same target directory.
+
+```sh
+export CARGO_TARGET_DIR="$HOME/.cache/cargo-target/LAYERS-44"
 export CARGO_BUILD_BUILD_DIR="$CARGO_TARGET_DIR/build"
+export PLAYWRIGHT_BROWSERS_PATH="$HOME/.cache/ms-playwright"
+node elements/tests/facts.mjs
 env -u PLEXUS_DATA cargo test -p elements
+node elements/tests/page.mjs
 ```
 
-After `./elements/run.sh` has prepared the binary and clients, run the browser check. It starts its own loopback service on two available high ports, seeds a temporary store under the build target, and removes the store on exit. The Chromium clock controls the display interval so the test can replace heat at exactly 12 real service readings.
-
-```sh
-NODE_PATH="$HOME/dev/controlflow/hypermemetic/menger/perf/node_modules" node elements/tests/page.mjs
-```
-
-The check writes `first-paint.png` and `heat-replaced.png` under `$CARGO_TARGET_DIR/screenshots/`. Set `ELEMENTS_SCREENSHOTS` to choose an output directory. The checked-in captures show the first reading and the thirteenth, after replacing only heat.
-
-[First paint](screenshots/first-paint.png) · [After replacing heat](screenshots/heat-replaced.png)
+The browser check opens two Chromium pages and invokes the installed axon executable against the service. Its screenshots are [first paint](screenshots/first-paint.png), [row arriving](screenshots/row-arriving.png), [selection](screenshots/selection.png), and [comment after replacement](screenshots/comment-after-replacement.png).

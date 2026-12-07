@@ -1,161 +1,213 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { createServer } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { setTimeout as sleep } from "node:timers/promises";
+import { promisify } from "node:util";
+import { buildElement } from "../build.mjs";
 import { connect } from "../put.mjs";
 
+const run = promisify(execFile);
+const dir = fileURLToPath(new URL("../", import.meta.url));
+const target = join(homedir(), ".cache/cargo-target/LAYERS-44");
 const require = createRequire(import.meta.url);
-const { chromium } = require(process.env.PLAYWRIGHT_MODULE ?? "playwright");
-const target = join(homedir(), ".cache/cargo-target/LAYERS-42");
-const screenshots = process.env.ELEMENTS_SCREENSHOTS ?? join(target, "screenshots");
+const { chromium } = require(join(homedir(), "dev/controlflow/hypermemetic/menger/perf/node_modules/playwright"));
+const url = "http://127.0.0.1:4802/";
+const address = "ws://127.0.0.1:4801/";
+const shots = join(dir, "screenshots");
+const pass = name => console.log("PASS " + name);
 
-async function listen() {
-  const socket = createServer();
-  socket.listen(0, "127.0.0.1");
-  await once(socket, "listening");
-  assert.ok(socket.address().port > 4798, "expected a high ephemeral port");
-  return socket;
+async function ax(place, ...args) {
+  const { stdout } = await run("axon", ["-j", address, place, ...args], {
+    env: { ...process.env, XDG_CACHE_HOME: target }, timeout: 15000,
+  });
+  return JSON.parse(stdout);
 }
-
-async function eventually(check, message) {
-  for (let n = 0; n < 150; n++) {
-    if (await check()) return;
-    await sleep(40);
+async function eventually(fn, label) {
+  for (let i = 0; i < 200; i++) {
+    if (await fn()) return;
+    await sleep(25);
   }
-  assert.fail(message);
+  assert.fail(label);
 }
-
-const [ws, http] = await Promise.all([listen(), listen()]);
-const wsPort = ws.address().port, httpPort = http.address().port;
-const data = await mkdtemp(join(target, "browser-store-"));
-await Promise.all([ws, http].map(socket => new Promise(resolve => socket.close(resolve))));
-const server = spawn(join(target, "debug/elements"), ["--ws", "127.0.0.1:" + wsPort, "--data", data], {
-  env: { ...process.env, ELEMENTS_ASSETS: join(target, "web"), ELEMENTS_HTTP_PORT: String(httpPort) },
-  stdio: ["ignore", "pipe", "inherit"],
-});
-const exited = once(server, "exit");
-let stdout = "", browser, peer;
-server.stdout.on("data", chunk => stdout += chunk);
+await mkdir(target, { recursive: true });
+const data = await mkdtemp(join(target, "browser-"));
+const server = spawn("./run.sh", [], { cwd: dir, env: { ...process.env, ELEMENTS_DATA: data },
+  stdio: ["ignore", "pipe", "inherit"] });
+const exit = once(server, "exit");
+let browser, peer;
 try {
-  const url = "http://127.0.0.1:" + httpPort + "/";
-  await eventually(() => stdout.includes(url), "test service failed to seed and listen");
-  peer = await connect(wsPort);
-  const { elements } = peer;
-  const source = name => readFile(new URL("../modules/" + name + ".js", import.meta.url), "utf8");
-  const heat = await source("heat"), note = await source("note"), app = await source("app");
-  const replace = (code, old, next) => {
-    assert.ok(code.includes(old), "fixture changed: " + old);
-    return code.replace(old, next);
-  };
-
+  // Only test the process we started, including when another demo owns these ports.
+  await Promise.race([
+    (async () => { let output = ""; for await (const chunk of server.stdout) {
+      output += chunk; if (output.includes(url)) return;
+    } throw Error("test service exited before listening"); })(),
+    exit.then(([code]) => { throw Error("test service exited " + code); }),
+  ]);
+  peer = await connect();
   browser = await chromium.launch();
-  const page = await browser.newPage({ viewport: { width: 1120, height: 720 } });
-  const errors = [];
+  const page = await browser.newPage({ viewport: { width: 1100, height: 800 } });
+  page.setDefaultTimeout(8000);
   let loads = 0;
-  page.on("pageerror", error => errors.push(error.message));
+  const errors = [];
+  page.on("pageerror", error => { errors.push(error.message); console.error(error); });
   page.on("load", () => loads++);
-  const start = new Date("2026-01-01T12:00:00Z");
-  await page.clock.install({ time: start });
-  await page.clock.pauseAt(new Date(+start + 1000));
-  await page.goto(url);
-  const heading = page.getByRole("heading", { level: 1 });
-  const heatLabel = page.getByRole("heading", { level: 2 });
-  const field = page.getByRole("textbox", { name: "Firing notes" });
-  const counter = page.locator("[data-count]");
-  const count = async () => Number(await counter.textContent({ timeout: 2000 }));
-  const untilCount = async n => {
-    for (let i = 0; i < 60 && await count() < n; i++) {
-      await page.clock.runFor(180);
-      await sleep(8);
-    }
-    assert.equal(await count(), n);
+  const source = name => readFile(join(dir, "src", name + ".effect-ui.ts"), "utf8");
+  const note = await source("note"), log = await source("log");
+  const put = async (name, code) => {
+    const file = join(data, name + ".ts");
+    await writeFile(file, code);
+    return (await peer.elements.put(name, await buildElement(file))).version;
   };
-  await heading.waitFor();
-  assert.equal(await heading.innerText(), "The firing room");
+  await page.goto(url);
+  const field = page.getByRole("textbox", { name: "Firing notes" });
+  const count = page.locator("[data-count]");
   await field.waitFor();
-  assert.ok(await field.isVisible() && await heatLabel.isVisible());
-  await untilCount(1);
-  assert.match(await page.locator("[data-temperature]").innerText(), /°C/);
-  await mkdir(screenshots, { recursive: true });
-  await page.screenshot({ path: join(screenshots, "first-paint.png") });
-  await untilCount(2);
-  console.log("PASS first paint and continuing kiln readings");
-  const timeOrigin = await page.evaluate(() => performance.timeOrigin);
-  await page.evaluate(() => { window.firstHeatTarget = document.querySelector("[data-place=heat]").firstElementChild; });
-  await untilCount(12);
-  const warmer = replace(heat, "Kiln temperature", "Chamber temperature");
-  await elements.put("heat", warmer);
-  await eventually(async () => await heatLabel.innerText() === "Chamber temperature", "heat label did not change");
-  assert.equal(await count(), 12);
-  assert.ok(await page.evaluate(() => window.firstHeatTarget === document.querySelector("[data-place=heat]").firstElementChild));
-  await untilCount(13);
-  assert.equal(await page.evaluate(() => performance.timeOrigin), timeOrigin);
+  await page.waitForFunction(() => Number(document.querySelector("[data-count]")?.textContent) >= 1);
+  await page.locator(".log li").first().waitFor();
+  await page.screenshot({ path: join(shots, "first-paint.png") });
+  assert.equal(await page.locator("h1").innerText(), "The firing room");
+  await field.pressSequentially("typed, still here");
+  const [{ id: tab, url: listed }] = await ax("elements", "pages");
+  assert.equal(listed, url);
+  const snapshot = () => ax("elements", "snapshot", "--tab", tab);
+  let snap = await snapshot();
+  assert.deepEqual(snap.places.note.state, { text: "typed, still here" });
+  assert.doesNotMatch(note, /snapshot|mount\(/);
+  pass("an unsaved field");
+
+  await page.waitForFunction(() => document.querySelector("[data-count]")?.textContent === "12");
+  snap = await snapshot();
+  assert.equal(await count.innerText(), "12");
+  assert.deepEqual(snap.places.heat.state, {});
+  pass("nothing of the kiln's");
+  const heat = await source("heat");
+  await put("heat", heat.replace("Kiln temperature", "Chamber temperature"));
+  await page.getByRole("heading", { name: "Chamber temperature" }).waitFor();
+  await eventually(async () => +await count.innerText() > 0 && +await count.innerText() < 12,
+    "new heat version did not re-read the kiln");
+
+  await field.evaluate(el => { window.originalField = el; el.setSelectionRange(4, 4); });
+  await put("note", note.replace("Observations from this firing…", "Record the glaze"));
+  await page.getByPlaceholder("Record the glaze").waitFor();
+  assert.deepEqual(await field.evaluate(el => [el === originalField, document.activeElement === el,
+    el.selectionStart, el.selectionEnd, el.value]), [true, true, 4, 4, "typed, still here"]);
+  pass("typed text and focus");
+  const app = await source("app");
+  await put("app", app.replace("The firing room", "Evening firing"));
+  await page.getByRole("heading", { name: "Evening firing" }).waitFor();
+  assert.equal(await field.evaluate(el => el === originalField && document.activeElement === el), true);
+  await put("app", app);
+  await page.getByRole("heading", { name: "The firing room" }).waitFor();
+  pass("application replacement keeps its child places");
+
+  const rowCode = log.replace('["vent", "Open the kiln vent"]', '["vent", "Open the kiln vent"], ["glaze", "Check the glaze"]');
+  await page.evaluate(() => {
+    window.oldRows = [...document.querySelectorAll(".log li")];
+    window.frameCounts = [];
+    window.sampleRows = function sample() {
+      frameCounts.push(document.querySelectorAll(".log li").length);
+      window.sampleFrame = requestAnimationFrame(sample);
+    };
+    sampleRows();
+  });
+  await put("log", rowCode);
+  await page.getByText("Check the glaze").waitFor();
+  // Pause the browser's actual entry animation inside its active interval.
+  await page.waitForFunction(() => {
+    const entry = document.getAnimations().find(a => a.animationName === "row-in");
+    if (!entry || entry.playState !== "running") return false;
+    entry.pause();
+    entry.currentTime = 350;
+    window.entering = entry;
+    return true;
+  });
+  await page.screenshot({ path: join(shots, "row-arriving.png") });
+  assert.deepEqual(await page.evaluate(() => {
+    const rows = document.querySelectorAll(".log li");
+    return [rows[0] === oldRows[0], rows[1] === oldRows[1], Math.min(...frameCounts), entering.effect.getComputedTiming().progress];
+  }).then(([one,two,min,progress]) => [one,two,min,progress > 0 && progress < 1]), [true,true,2,true]);
+  await page.evaluate(() => { cancelAnimationFrame(sampleFrame); entering.finish(); });
+  pass("a row arrives");
+
+  const submit = (state) => ax("elements", "submit", "--tab", tab, "--state", JSON.stringify(state));
+  const change = await snapshot();
+  const version = change.places.note.version;
+  assert.equal(change.places.note.state.text, "typed, still here");
+  change.places.note.state.text = "agent wrote this";
+  assert.equal(await submit(change), true);
+  await eventually(async () => await field.inputValue() === "agent wrote this", "agent's text not drawn");
+  assert.equal((await snapshot()).places.note.version, version);
   assert.equal(loads, 1);
-  await page.screenshot({ path: join(screenshots, "heat-replaced.png") });
-  console.log("PASS count carried from 12 to 13 on the original target and page");
+  pass("an agent reads and writes a field");
+  change.places.note.state = { text: 7 };
+  await assert.rejects(submit(change), error => error.code === 1 && /\["text"\]/.test(JSON.parse(error.stderr).data));
+  assert.equal(await field.inputValue(), "agent wrote this");
+  pass("a state that does not fit");
 
-  const text = "Test tile by the spyhole";
-  await field.fill(text);
-  await page.evaluate(() => { window.firstField = document.querySelector("textarea"); });
-  await elements.put("app", replace(app, "The firing room", "Evening firing"));
-  await eventually(async () => await heading.innerText() === "Evening firing", "root did not change");
-  assert.ok(await heatLabel.isVisible() && await field.isVisible());
-  assert.equal(await field.inputValue(), text);
-  assert.ok(await page.evaluate(() => window.firstField === document.querySelector("textarea")));
-  await untilCount(14);
-  assert.equal(loads, 1);
-  console.log("PASS application replaced with both children still live");
+  const renamed = note.replaceAll(/\btext\b/g, "body");
+  await put("note", renamed + "\nexport const migrate = old => ({ body: old.text });");
+  await page.getByText("note migrated its Model").waitFor();
+  assert.deepEqual((await snapshot()).places.note.state, { body: "agent wrote this" });
+  assert.equal(await field.inputValue(), "agent wrote this");
+  pass("a field renamed");
+  await put("note", note);
+  await page.getByText(/note began again.*text/s).waitFor();
+  assert.equal(await field.inputValue(), "");
+  pass("no way over");
 
-  const newNote = replace(note, "Observations from this firing…", "Add a glaze observation…");
-  await elements.put("note", newNote);
-  await eventually(async () => await field.getAttribute("placeholder") === "Add a glaze observation…", "note did not change");
-  assert.equal(await field.inputValue(), text);
-  assert.ok(await page.evaluate(() => window.firstField !== document.querySelector("textarea")));
-  console.log("PASS typed text carried into the replacement field");
+  const fire = page.getByRole("button", { name: "Fire kiln" });
+  const firings = await ax("kiln", "log");
+  assert.equal(await ax("elements", "select", "--tab", tab, "--enabled", "true"), true);
+  await fire.hover();
+  await eventually(async () => page.locator("#outline").evaluate(el => !el.hidden &&
+    Math.abs(el.getBoundingClientRect().left - document.querySelector(".log button").getBoundingClientRect().left) < 1), "outline missed fire");
+  await page.screenshot({ path: join(shots, "selection.png") });
+  await fire.click();
+  assert.deepEqual(JSON.parse(await page.locator("#selected").innerText()), { place: "log", element: "log", key: "fire" });
+  assert.deepEqual(await ax("kiln", "log"), firings);
+  pass("selecting");
 
-  const alert = page.getByRole("alert");
-  await page.evaluate(() => { window.lastMeter = document.querySelector("[data-count]"); });
-  for (const [failure, code] of [
-    ["mount rejected", 'export function mount(target) { target.replaceChildren(); target.hidden = true; throw Error("mount rejected"); }'],
-    ["import rejected", 'throw Error("import rejected"); export function mount() {}'],
-  ]) {
-    const before = await count();
-    await elements.put("heat", 'export const uses = ["kiln.heat"];\n' + code);
-    await eventually(async () => (await alert.allTextContents()).some(msg => msg.includes("heat") && msg.includes(failure)), failure);
-    assert.ok(await counter.isVisible());
-    assert.ok(await page.evaluate(() => window.lastMeter === document.querySelector("[data-count]")));
-    await untilCount(before + 1);
-  }
-  console.log("PASS broken mount and broken import kept the previous stream and named the error");
-
-  await elements.put("heat", warmer);
-  await eventually(async () => await alert.count() === 0, "error did not clear on recovery");
-  const probe = replace(replace(newNote, "{ props, state }", "{ props, services, state }"),
-    'field.value = state?.text ?? "";',
-    'field.value = state?.text ?? ""; field.dataset.kiln = typeof services.Kiln; field.dataset.keys = JSON.stringify(Object.keys(services));');
-  await elements.put("note", probe);
-  await eventually(async () => await field.getAttribute("data-kiln") === "undefined", "undeclared service was visible");
-  assert.equal(await field.getAttribute("data-keys"), "[]");
-  console.log("PASS undeclared Kiln absent and service map empty");
-
-  await elements.place("note", "note", undefined, JSON.stringify({ placeholder: "Cooling notes" }));
-  await eventually(async () => await field.getAttribute("placeholder") === "Cooling notes", "props did not update");
-  assert.equal(await field.inputValue(), text);
-  await assert.rejects(elements.put("note", 'export const uses = ["kiln.haet"];'),
-    error => error.payload?.val === "kiln.haet");
-  assert.equal(loads, 1);
-  assert.equal(await page.evaluate(() => performance.timeOrigin), timeOrigin);
+  const row = page.getByText("Open the kiln vent");
+  await row.click();
+  await page.getByRole("textbox", { name: "Comment" }).fill("Check before firing");
+  await page.getByRole("button", { name: "Leave comment" }).click();
+  await page.getByTitle("Check before firing").waitFor();
+  await page.locator("#select").click();
+  await put("log", rowCode.replace("Firing log", "Kiln logbook"));
+  await page.getByRole("heading", { name: "Kiln logbook" }).waitFor();
+  const assertPin = p => eventually(async () => p.evaluate(() => {
+    const pin = document.querySelector(".pin"), row = document.querySelector('.log [data-key="vent"]');
+    if (!pin || !row || pin.hidden || pin.title !== "Check before firing") return false;
+    const r = row.getBoundingClientRect(), b = pin.getBoundingClientRect();
+    return Math.abs(b.top - r.top - 2) < 1 && Math.abs(b.left - r.right + 22) < 1;
+  }), "pin missed its row");
+  await assertPin(page);
+  await page.evaluate(() => Promise.all(document.getAnimations().map(a => a.finished.catch(() => {}))));
+  await page.screenshot({ path: join(shots, "comment-after-replacement.png") });
+  const other = await browser.newPage();
+  await other.goto(url);
+  await assertPin(other);
+  pass("a comment that stays");
+  await other.getByRole("button", { name: "Fire kiln" }).click();
+  await other.getByText("Firing complete").waitFor();
+  assert.equal((await ax("kiln", "log")).length, firings.length + 1);
+  pass("the same button fires with selection off");
+  await put("log", log);
+  await other.waitForFunction(() => document.getAnimations().some(a => a.animationName === "row-out"));
+  pass("the element animates a departing row");
+  await page.close();
+  await eventually(async () => !(await ax("elements", "pages")).some(p => p.id === tab), "closed tab still listed");
+  await assert.rejects(snapshot(), error => error.code === 1 && /closed/.test(error.stderr));
+  pass("nobody there");
   assert.deepEqual(errors, []);
-  console.log("PASS props update, typed wire refusal, one navigation, zero uncaught page errors");
 } finally {
-  peer?.close();
   await browser?.close();
-  server.kill();
-  await exited;
-  await rm(data, { recursive: true, force: true });
+  peer?.close();
+  server.kill("SIGTERM");
+  await exit;
 }
