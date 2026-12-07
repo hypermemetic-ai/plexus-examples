@@ -55,7 +55,9 @@ export default Html.component({
       .attr("style", "view-transition-name:match-element;view-transition-class:firing-row").children(label))),
     h.output(model.status),
     ...(model.run > 0 ? [h.h3.key("temps-heading").children("Firing " + model.run + " · " + temps.length + " temperatures")] : []),
-    h.ol.key("temps").class("temps").children(...temps.map(r => h.li.key("minute-" + r.minute).children(
+    ...(model.run > 0 ? [h.div.key("progress").attr("style", "height:6px;margin-top:10px;border-radius:3px;background:#e3e6da;overflow:hidden").children(
+      h.i.attr("style", "display:block;height:100%;transition:width .2s;background:#c8632a;width:" + Math.round(temps.length / 25 * 100) + "%"))] : []),
+    h.ol.key("temps").class("temps").children(...[...temps].reverse().map(r => h.li.key("minute-" + r.minute).children(
       h.span("minute " + r.minute), h.span(Math.round(r.celsius) + " °C"), h.span(r.phase))))
   ); },
 });

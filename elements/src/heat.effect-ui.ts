@@ -31,13 +31,15 @@ export default Html.component({
   view: h => {
     const reading = h.queries.heat.value;
     return h.section.class("heat").children(
-      h.header(h.h2(h.props.label ?? "Kiln temperature"), h.span(reading?.phase ?? "Connecting")),
-      h.strong(reading ? Math.round(reading.celsius) + " °C" : "—"),
+      h.header(h.h2(h.props.label ?? "Chamber temperature"), h.span(reading?.phase ?? "Connecting")),
+      h.strong.attr("style", "transition:color .6s;color:" + ({ climbing: "#ffc98f", holding: "#ffffff", cooling: "#9fd3e6" }[reading?.phase] ?? "inherit"))
+        .children(reading ? Math.round(reading.celsius) + " °C" : "—"),
       h.div.class("trace").attr("aria-label", "Recent temperatures").children(
         ...(reading?.trace ?? []).map(sample => h.i.key("minute-" + sample.minute)
           .attr("style", "height:" + (3 + sample.celsius / 13) + "%"))
       ),
       h.footer(h.span("Readings seen ", h.b.attr("data-count", "").children(String(reading?.count ?? 0))),
+        h.span.key("peak").children("Peak " + (reading ? Math.round(Math.max(...reading.trace.map(s => s.celsius))) + " °C" : "—")),
         h.span("Firing minute " + (reading?.minute ?? "—")))
     );
   },

@@ -14,6 +14,8 @@ export default Html.component({
     h.label.attr("for", "firing-note").children("Firing notes"),
     h.textarea.key("draft").attr("id", "firing-note").value(model.text)
       .attr("placeholder", h.props.placeholder ?? "Observations from this firing…")
-      .on("input", ({ value }) => Message.Typed({ text: value }))
+      .on("input", ({ value }) => Message.Typed({ text: value })),
+    h.small.key("count").attr("style", "display:block;margin-top:8px;color:#7a8f86").children(
+      model.text.length === 0 ? "Nothing written yet" : model.text.trim().split(/\s+/).length + " words · " + model.text.length + " characters")
   ),
 });
