@@ -38,6 +38,12 @@ export function selection(root, service) {
   const form = document.querySelector("#comment-form");
   const pins = document.querySelector("#pins");
   const outline = document.querySelector("#outline");
+  // The host's own bar is selected as an element's control is, under the place "~host". Its comment form and
+  // the comment it shows stay as they are while the tool is on: they are how a selection is used.
+  const bar = toggle.closest("[data-owner]");
+  const view = document.querySelector("#comment-view");
+  const within = target => target instanceof Element && !form.contains(target) && !view.contains(target)
+    && (root.contains(target) || bar.contains(target));
   const controls = "button,input,select,textarea,a[href],[role=button],[contenteditable=true]";
   let enabled = false, pointed, selected, comments = [];
   const anonymous = new WeakMap();
@@ -54,21 +60,24 @@ export function selection(root, service) {
     return { place: owner.dataset.placeName, element: owner.dataset.owner, key };
   }
   function hit(target) {
-    if (!(target instanceof Element) || !root.contains(target)) return;
+    if (!within(target)) return;
     const node = target.closest(controls) ?? target.closest("[data-key]");
     if (node && node.closest("[data-owner]") === target.closest("[data-owner]")) return node;
   }
   function set(on) {
     enabled = on;
     toggle.setAttribute("aria-pressed", String(on));
+    toggle.textContent = on ? "Selecting · Esc to stop" : "Select a control";
     if (!on) { pointed = undefined; outline.hidden = true; }
     return on;
   }
   toggle.onclick = () => set(!enabled);
+  // While the tool is on a press on its own button selects it, so Escape is how it is turned off.
+  window.addEventListener("keydown", e => { if (enabled && e.key === "Escape") { e.preventDefault(); set(false); } }, true);
   window.addEventListener("pointermove", e => { if (enabled) pointed = hit(e.target); }, true);
   for (const type of ["pointerdown", "pointerup", "mousedown", "mouseup", "click", "dblclick", "contextmenu"]) {
     window.addEventListener(type, event => {
-      if (!enabled || !root.contains(event.target)) return;
+      if (!enabled || !within(event.target)) return;
       event.preventDefault();
       event.stopImmediatePropagation();
       const node = hit(event.target);
@@ -91,8 +100,8 @@ export function selection(root, service) {
   };
   const matches = (a, b) => a.place === b.place && a.element === b.element && a.key === b.key;
   function locate(comment) {
-    for (const el of root.querySelectorAll("[data-key]," + controls)) {
-      if (el.closest("[data-owner]") && matches(name(el), comment)) return el;
+    for (const el of document.querySelectorAll("[data-key]," + controls)) {
+      if (within(el) && el.closest("[data-owner]") && matches(name(el), comment)) return el;
     }
   }
   function align() {
@@ -114,13 +123,21 @@ export function selection(root, service) {
   requestAnimationFrame(align);
   return { set, comments(list) {
     pins.replaceChildren();
+    view.hidden = true;
     comments = list.map(comment => {
       const pin = document.createElement("button");
       pin.className = "pin";
       pin.title = comment.text;
       pin.setAttribute("aria-label", comment.text);
       pin.textContent = "✎";
-      pin.onclick = () => { result.textContent = comment.text; };
+      pin.onclick = () => {
+        view.querySelector("q").textContent = comment.text;
+        view.querySelector("button").onclick = async () => {
+          try { await service.uncomment(comment.id); view.hidden = true; }
+          catch (error) { result.textContent = error.message; }
+        };
+        view.hidden = false;
+      };
       pins.append(pin);
       return { comment, pin };
     });

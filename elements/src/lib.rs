@@ -35,6 +35,8 @@ pub mod elements {
         pub body: plexus::Json,
     }
     pub struct KeptComment {
+        /// What `uncomment` takes.
+        pub id: u32,
         pub place: String,
         pub element: String,
         pub key: String,
@@ -98,14 +100,15 @@ pub mod elements {
                 comments: self
                     .store
                     .query(
-                        "SELECT place, element, key, text FROM comment ORDER BY rowid",
+                        "SELECT rowid, place, element, key, text FROM comment ORDER BY rowid",
                         &[],
                         |r| {
                             Ok(KeptComment {
-                                place: r.get(0)?,
-                                element: r.get(1)?,
-                                key: r.get(2)?,
-                                text: r.get(3)?,
+                                id: r.get(0)?,
+                                place: r.get(1)?,
+                                element: r.get(2)?,
+                                key: r.get(3)?,
+                                text: r.get(4)?,
                             })
                         },
                     )
@@ -288,22 +291,46 @@ pub mod elements {
                     "comment needs place, element, key and text".into(),
                 ));
             }
-            self.store.execute(
-                "INSERT INTO comment VALUES (?, ?, ?, ?)",
-                &[
-                    place.as_str().into(),
-                    element.as_str().into(),
-                    key.as_str().into(),
-                    text.as_str().into(),
-                ],
-            )?;
+            let id = self
+                .store
+                .query_one(
+                    "INSERT INTO comment VALUES (?, ?, ?, ?) RETURNING rowid",
+                    &[
+                        place.as_str().into(),
+                        element.as_str().into(),
+                        key.as_str().into(),
+                        text.as_str().into(),
+                    ],
+                    |r| r.get(0),
+                )?
+                .expect("an insert answers its id");
             self.changed();
             Ok(KeptComment {
+                id,
                 place,
                 element,
                 key,
                 text,
             })
+        }
+
+        /// Every comment kept, oldest first.
+        pub async fn comments(&self) -> Vec<KeptComment> {
+            self.layout().comments
+        }
+
+        /// Take one comment away, by its id.
+        pub async fn uncomment(&self, id: u32) -> Result<bool, ElementsError> {
+            let gone: Option<u32> = self.store.query_one(
+                "DELETE FROM comment WHERE rowid=? RETURNING rowid",
+                &[id.into()],
+                |r| r.get(0),
+            )?;
+            if gone.is_none() {
+                return Err(ElementsError::Missing(format!("comment {id}")));
+            }
+            self.changed();
+            Ok(true)
         }
 
         /// Read the exact text kept under this SHA-256.

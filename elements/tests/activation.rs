@@ -115,3 +115,18 @@ fn a_slow_reader_receives_each_change_in_order() {
         assert!(page.next().now_or_never().is_none());
     })
 }
+
+#[test]
+fn a_comment_is_listed_and_taken_away() {
+    block_on(async {
+        let e = service();
+        let kept = e
+            .comment("log".into(), "log".into(), "vent".into(), "check".into())
+            .await
+            .unwrap();
+        assert_eq!(e.comments().await.iter().map(|c| c.id).collect::<Vec<_>>(), [kept.id]);
+        assert!(e.uncomment(kept.id).await.unwrap());
+        assert!(e.comments().await.is_empty());
+        assert!(matches!(e.uncomment(kept.id).await, Err(ElementsError::Missing(_))));
+    })
+}

@@ -179,8 +179,9 @@ try {
 </script>
 </head>
 <body>
-<header class="tools"><button id="select" aria-pressed="false">Select a control</button>
-<output id="selected"></output>
+<header class="tools" data-owner="host" data-place-name="~host"><button id="select" data-key="select" aria-pressed="false">Select a control</button>
+<output id="selected" data-key="selected"></output>
+<span id="comment-view" hidden><q></q> <button type="button">Delete comment</button></span>
 <form id="comment-form" hidden><input name="text" required aria-label="Comment" placeholder="Write a comment"><button>Leave comment</button></form></header>
 <div id="root"></div><div id="outline" hidden></div><div id="pins"></div>
 </body>

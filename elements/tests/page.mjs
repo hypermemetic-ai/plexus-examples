@@ -177,7 +177,13 @@ try {
   await page.getByRole("textbox", { name: "Comment" }).fill("Check before firing");
   await page.getByRole("button", { name: "Leave comment" }).click();
   await page.getByTitle("Check before firing").waitFor();
+  // The host's own bar is selected as anything else is; Escape turns the tool off.
   await page.locator("#select").click();
+  assert.deepEqual(JSON.parse(await page.locator("#selected").innerText()), { place: "~host", element: "host", key: "select" });
+  assert.equal(await page.locator("#select").getAttribute("aria-pressed"), "true");
+  await page.keyboard.press("Escape");
+  assert.equal(await page.locator("#select").getAttribute("aria-pressed"), "false");
+  pass("the bar is selected, and Escape ends selecting");
   await put("log", rowCode.replace("Firing log", "Kiln logbook"));
   await page.getByRole("heading", { name: "Kiln logbook" }).waitFor();
   const assertPin = p => eventually(async () => p.evaluate(() => {
@@ -193,6 +199,14 @@ try {
   await other.goto(url);
   await assertPin(other);
   pass("a comment that stays");
+  const kept = await ax("elements", "comments");
+  assert.deepEqual(kept.map(c => [c.place, c.key, c.text]), [["log", "vent", "Check before firing"]]);
+  await page.getByTitle("Check before firing").click();
+  await page.getByRole("button", { name: "Delete comment" }).click();
+  await eventually(async () => (await other.locator(".pin").count()) === 0 && (await page.locator(".pin").count()) === 0, "the pin stayed");
+  assert.deepEqual(await ax("elements", "comments"), []);
+  await assert.rejects(() => ax("elements", "uncomment", "--id", String(kept[0].id)));
+  pass("a comment is listed, deleted on every page, and gone");
   await other.getByRole("button", { name: "Fire kiln" }).click();
   await other.getByText("Firing complete").waitFor();
   assert.equal((await ax("kiln", "log")).length, firings.length + 1);
