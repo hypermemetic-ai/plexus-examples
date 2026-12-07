@@ -26,6 +26,12 @@ async fn seed(server: Arc<Server>, runtime: &str) -> io::Result<()> {
         ("heat", "heat", include_str!("heat.effect-ui.ts")),
         ("note", "note", include_str!("note.effect-ui.ts")),
         ("log", "log", include_str!("log.effect-ui.ts")),
+        ("stats", "stats", include_str!("stats.effect-ui.ts")),
+        ("history", "history", include_str!("history.effect-ui.ts")),
+        ("curve", "curve", include_str!("curve.effect-ui.ts")),
+        ("planner", "planner", include_str!("planner.effect-ui.ts")),
+        ("checklist", "checklist", include_str!("checklist.effect-ui.ts")),
+        ("glazes", "glazes", include_str!("glazes.effect-ui.ts")),
         ("app", "/", include_str!("app.effect-ui.ts")),
     ] {
         conn.call("elements.author", json!({ "name": name, "source": source }))
